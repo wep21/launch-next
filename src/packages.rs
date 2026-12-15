@@ -38,7 +38,8 @@ impl Packages {
             .with_context(|| format!("package '{pkg}' missing from AMENT_PREFIX_PATH and --prefix"))
     }
 
-    pub(crate) fn share(&self, pkg: &str, ament: &str) -> Result<PathBuf> {
+    /// Resolve a package share directory from overrides or the ament search path.
+    pub fn share(&self, pkg: &str, ament: &str) -> Result<PathBuf> {
         leaf(pkg)?;
         if let Some(dir) = self.shares.get(pkg) {
             return Ok(dir.clone());

@@ -24,12 +24,10 @@ class LaunchNextCommand(CommandExtension):
         parser.allow_abbrev = False
         parser.usage = (
             "%(prog)s [run|plan|check|args] [OPTIONS] [PACKAGE] FILE [NAME:=VALUE ...]"
-            "\n       %(prog)s [run|plan|check] --demo panda|nav2 [OPTIONS] [NAME:=VALUE ...]"
         )
         # argparse handles help and any flags before the first positional.
         # From there the native CLI receives the rest of argv verbatim.
         for flag, metavar, help_text in [
-            ("--demo", "NAME", "Select the panda or nav2 demo"),
             ("--share", "PKG=DIR", "Set a package share directory"),
             ("--prefix", "PKG=DIR", "Set an installation prefix"),
             ("--timeout", "SECONDS", "Bound launch duration"),

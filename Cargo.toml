@@ -24,6 +24,11 @@ signal-hook = "0.3"
 tempfile = "3"
 yaml-rust2 = { version = "0.10", default-features = false }
 
+[[example]]
+name = "panda_params"
+path = "examples/lyrical/panda_params.rs"
+test = true
+
 [workspace]
 members = ["ros"]
 default-members = ["."]

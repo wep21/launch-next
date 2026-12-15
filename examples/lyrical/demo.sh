@@ -14,7 +14,12 @@ case "${1:-}" in
 esac
 case "$mode" in
   probe) exec "$AMENT_PREFIX_PATH/bin/python" "$here/probe.py" "$@" ;;
-  panda|nav2) set -- --demo "$mode" "$@" ;;
+  panda)
+    if ! test -f "$root/target/panda/robot.yaml" || ! test -f "$root/target/panda/move_group.yaml"; then
+      cargo run --quiet --locked --manifest-path "$root/Cargo.toml" --example panda_params
+    fi
+    set -- "$here/panda.launch.xml" "$@" ;;
+  nav2) set -- "$here/nav2.launch.xml" "$@" ;;
   autoware)
     core=${AUTOWARE_CORE:-"$root/../autoware_core"}
     set -- --share "autoware_mission_planner=$core/planning/autoware_mission_planner" \

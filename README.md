@@ -94,8 +94,7 @@ The first launch starts the navigation servers and their lifecycle manager.
 `autostart:=false` leaves the servers unconfigured. The usual Nav2 transform,
 map and sensor requirements apply when activating them. See the
 [upstream bringup check](examples/lyrical/README.md#upstream-nav2-launch-files)
-for a complete stationary example. `--demo` is only a shortcut for built-in
-Rust examples. Package and file invocations do not use it.
+for a complete stationary example.
 
 ## ROS components, MoveIt, Nav2 and Autoware
 
@@ -125,16 +124,18 @@ for the required packages, loopback setup and macOS plugin workaround.
 Use a dedicated ROS domain with no robot drivers. Run one example at a time.
 
 ```sh
-"$bin" run --grace 5 --demo panda
-"$bin" run --grace 5 --demo nav2 --share nav2_bringup=/path/to/navigation2/nav2_bringup
-"$bin" run --grace 5 --demo nav2 --share nav2_bringup=/path/to/navigation2/nav2_bringup use_composition:=false
+# Generate Panda parameters once after sourcing MoveIt.
+cargo run --locked --example panda_params
+ros2 launch-next examples/lyrical/panda.launch.xml --grace 5
+ros2 launch-next examples/lyrical/nav2.launch.xml --grace 5
+ros2 launch-next examples/lyrical/nav2.launch.xml use_composition:=false --grace 5
 "$bin" run --grace 5 --share autoware_mission_planner=/path/to/autoware_core/planning/autoware_mission_planner examples/autoware.launch.xml
 ```
 
-Panda and Nav2 use [native Rust plans](src/demos.rs) built from installed
-models, maps and configuration. The [Autoware subset](examples/autoware.launch.xml)
-includes the Mission Planner and voxel filter XML files. These examples
-do not evaluate arbitrary upstream Python launch programs.
+[Panda](examples/lyrical/panda.launch.xml) reads the generated parameter files.
+[Nav2](examples/lyrical/nav2.launch.xml) includes the stationary transforms
+and the package's `bringup_launch.py`. The [Autoware subset](examples/autoware.launch.xml)
+includes the Mission Planner and voxel filter XML files.
 
 ## CLI
 
@@ -146,7 +147,6 @@ do not evaluate arbitrary upstream Python launch programs.
 | `run` | Run the plan. This is the default mode when omitted. |
 | `--share PKG=DIR` | Supply a package share directly, including a source tree. |
 | `--prefix PKG=DIR` | Supply an installation prefix with `share/PKG` and `lib/PKG`. |
-| `--demo panda`, `--demo nav2` | Build a native example instead of reading a launch file. Supports run, plan and check. |
 | `--timeout N` | Request shutdown after N seconds of execution. |
 | `--grace N` | Allow N seconds for each shutdown stage. The default is 2. |
 

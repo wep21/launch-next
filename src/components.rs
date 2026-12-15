@@ -30,7 +30,7 @@ impl Load {
     // Nav2 registers its ROS pre-shutdown callbacks in construction order.
     // An isolated manager can wait for the servers on its own executor. It
     // should release their bonds before individual servers start shutting down.
-    pub(crate) fn managers_first(&mut self) {
+    fn managers_first(&mut self) {
         self.components
             .sort_by_key(|c| c.plugin != "nav2_lifecycle_manager::LifecycleManager");
     }
@@ -93,7 +93,7 @@ fn decode(raw: &str) -> Result<Value> {
     scalar(&yaml[0]).with_context(|| format!("invalid parameter '{raw}'"))
 }
 
-pub(crate) fn flatten(node: &Yaml, path: &str, into: &mut Params) -> Result<()> {
+fn flatten(node: &Yaml, path: &str, into: &mut Params) -> Result<()> {
     for (k, v) in node.as_hash().context("expected parameter mapping")? {
         let key = format!(
             "{path}{}",

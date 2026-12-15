@@ -1,0 +1,10 @@
+<launch>
+  <!-- Isolated stationary test. The navigation graph comes from Nav2. -->
+  <arg name="map" default="$(find-pkg-share nav2_bringup)/maps/tb3_sandbox.yaml"/>
+  <arg name="use_composition" default="true"/>
+  <arg name="autostart" default="true"/>
+  <arg name="use_keepout_zones" default="false"/>
+  <arg name="use_speed_zones" default="false"/>
+  <include file="$(dirname)/stationary_tf.launch.xml"/>
+  <include file="$(find-pkg-share nav2_bringup)/launch/bringup_launch.py"/>
+</launch>

@@ -18,7 +18,9 @@ fn checked(output: Output) -> String {
 #[ignore = "requires ros2cli with the launch-next plugin"]
 fn command_is_discoverable_and_runs_the_selected_binary() {
     assert!(checked(Command::new("ros2").arg("--help").output().unwrap()).contains("launch-next"));
-    assert!(checked(cli().arg("--help").output().unwrap()).contains("--demo"));
+    let help = checked(cli().arg("--help").output().unwrap());
+    assert!(help.contains("[PACKAGE] FILE"));
+    assert!(!help.contains("demo"));
     let out = checked(cli().arg("--version").output().unwrap());
     assert_eq!(
         out.trim(),

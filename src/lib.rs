@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 mod components;
-mod demos;
 mod frontend;
 mod packages;
 mod parameters;

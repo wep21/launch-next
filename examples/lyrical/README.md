@@ -25,9 +25,14 @@ export ROS_DOMAIN_ID=189
 
 ### MoveIt Panda
 
+Generate the parameter files under `target/panda` after sourcing MoveIt.
+Repeat this step when the model or ROS installation changes. The example
+script `demo.sh panda` generates missing files automatically.
+
 ```sh
-"$bin" check --demo panda
-"$bin" run --grace 5 --demo panda
+cargo run --locked --example panda_params
+"$bin" check examples/lyrical/panda.launch.xml
+"$bin" run --grace 5 examples/lyrical/panda.launch.xml
 ```
 
 The plan starts `robot_state_publisher`, a static transform from `world` to
@@ -48,17 +53,18 @@ works when the package data is absent from the installation.
 
 ```sh
 bringup=/path/to/navigation2/nav2_bringup
-"$bin" run --grace 5 --demo nav2 --share nav2_bringup="$bringup"
+"$bin" run --grace 5 --share nav2_bringup="$bringup" examples/lyrical/nav2.launch.xml
 # In a separate run, start each server as a process.
-"$bin" run --grace 5 --demo nav2 --share nav2_bringup="$bringup" use_composition:=false
+"$bin" run --grace 5 --share nav2_bringup="$bringup" examples/lyrical/nav2.launch.xml use_composition:=false
 ```
 
-The default starts a container with isolated executors, a lifecycle manager,
-a map server and eleven navigation servers. The manager loads first to
-register its shutdown callback before the managed nodes. The demo uses
-`params/nav2_params.yaml`, `maps/tb3_sandbox.yaml`, wall time and a stationary
-TF tree at (−0.5, 0.5) in the map frame. It provides no simulator, AMCL, scan
-publisher or base driver. Keepout and speed zone filters are disabled.
+[nav2.launch.xml](nav2.launch.xml) includes [stationary_tf.launch.xml](stationary_tf.launch.xml)
+and the upstream `nav2_bringup/launch/bringup_launch.py`. This starts the
+localization and navigation lifecycle managers, AMCL, the map server and
+the navigation servers. The example uses `params/nav2_params.yaml`,
+`maps/tb3_sandbox.yaml`, wall time and a fixed pose at (−0.5, 0.5) in the
+map frame. It provides no simulator, scan publisher or base driver.
+Keepout and speed zone filters are disabled.
 `params_file:=...`, `map:=...`, `graph:=...` and `autostart:=false` override
 the inputs. The fixed pose and probe coordinates assume the supplied map.
 
@@ -141,7 +147,8 @@ ros2 launch-next examples/hello.launch.xml robot:=robot1
 ros2 launch-next nav2_bringup navigation_launch.py -s
 ros2 launch-next nav2_bringup navigation_launch.py autostart:=false
 # Stop Nav2 with Ctrl-C before running another example.
-ros2 launch-next --demo panda --grace 5
+cargo run --locked --example panda_params
+ros2 launch-next examples/lyrical/panda.launch.xml --grace 5
 ```
 
 The Nav2 CLI uses the sibling `navigation2/nav2_bringup` if present.
@@ -186,8 +193,8 @@ Both lifecycle managers reported active nodes. The composed run loaded
 managed nodes and received 79 poses. A separate run with
 `use_composition:=false` returned the same path length. AMCL localization
 accuracy was not tested. Lifecycle destructor warnings can appear on Ctrl-C.
-The built-in `--demo nav2` has a separate, smaller graph and supplies its
-own fixed transforms.
+To start both launch files in one command, run
+`ros2 launch-next examples/lyrical/nav2.launch.xml --grace 6` in a fresh domain.
 
 ## Results and independent verification
 
@@ -199,7 +206,7 @@ Exact trajectory and path lengths may vary.
 | First terminal | Second terminal | Observed result |
 | --- | --- | --- |
 | `examples/lyrical/demo.sh panda` | `examples/lyrical/demo.sh probe panda` | MoveIt 2.15.2 returned success and 14 trajectory points from `/plan_kinematic_path`. |
-| `examples/lyrical/demo.sh nav2` | `examples/lyrical/demo.sh probe nav2` | Nav2 1.5.2 loaded 13 components. All 12 managed servers were active. `ComputePathToPose` returned 79 poses in `map`. |
+| `examples/lyrical/demo.sh nav2` | `examples/lyrical/demo.sh probe nav2` | Nav2 1.5.2 loaded 15 components. All 12 servers checked by the probe were active. `ComputePathToPose` returned 79 poses in `map`. |
 | `examples/lyrical/demo.sh nav2 use_composition:=false` | `examples/lyrical/demo.sh probe nav2` | All 12 servers were active and the planner returned 79 poses. |
 | `examples/lyrical/demo.sh autoware` | `examples/lyrical/demo.sh probe autoware` | The map was published, Mission Planner reached `UNSET` with stationary odometry and the voxel filter reduced three points to two. |
 

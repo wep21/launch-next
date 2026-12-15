@@ -39,8 +39,14 @@ class LaunchNextCommand(CommandExtension):
                 flag, action=_Forward, dest="options", metavar=metavar, help=help_text
             )
         for flags, help_text in [
-            (("--dry-run",), "Print a resolved plan as JSON"),
-            (("--show-args",), "Print launch argument declarations"),
+            (
+                ("-p", "--print", "--print-description", "--dry-run"),
+                "Print a resolved plan as JSON",
+            ),
+            (
+                ("-s", "--show-args", "--show-arguments"),
+                "Print launch argument declarations",
+            ),
             (("-V", "--version"), "Print the native executable version"),
         ]:
             parser.add_argument(

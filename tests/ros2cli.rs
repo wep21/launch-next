@@ -73,6 +73,22 @@ fn package_overrides_and_launch_arguments_are_forwarded_verbatim() {
             .unwrap(),
     );
     assert_eq!(out, "Hello, one two!\n");
+    for arguments in [
+        ["-s", "examples/hello.launch.xml"],
+        ["examples/hello.launch.xml", "--show-arguments"],
+    ] {
+        let output = checked(cli().args(arguments).output().unwrap());
+        let args: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(args[0]["name"], "robot");
+    }
+    let output = checked(
+        cli()
+            .args(["-p", "examples/hello.launch.xml"])
+            .output()
+            .unwrap(),
+    );
+    let plan: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(plan["steps"][0]["args"][1], "rover");
 }
 
 #[test]

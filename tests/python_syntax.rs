@@ -140,3 +140,127 @@ fn module_side_effects_callbacks_dynamic_control_and_unknown_keywords_fail_close
     assert!(Launcher::default().plan(root).is_err());
     assert!(!marker.exists());
 }
+
+#[test]
+fn conditional_navigation_parameters_and_container_targets_follow_the_source() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("arbitrary_name.launch.py");
+    let yaml = dir.path().join("custom.yaml");
+    fs::write(
+        &yaml,
+        r#"planner:
+  ros__parameters:
+    enabled: FEATURE_ENABLED
+    rate: 10
+    path: "$(var directory)/my data"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &file,
+        r#"
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch_ros.actions import Node, PushROSNamespace, SetParameter, LoadComposableNodes
+from launch_ros.descriptions import ParameterFile, ComposableNode
+from nav2_common.launch import LaunchConfigAsBool, RewrittenYaml
+
+def generate_launch_description() -> LaunchDescription:
+    ns = LaunchConfiguration("namespace")
+    composed = LaunchConfigAsBool("composed")
+    enabled = LaunchConfigAsBool("feature")
+    config = ParameterFile(RewrittenYaml(
+        source_file=LaunchConfiguration("config"), root_key=ns,
+        param_rewrites={"rate": "42"}, value_rewrites={"FEATURE_ENABLED": enabled},
+        convert_types=True), allow_substs=True)
+    remaps = [("/tf", "tf")]
+    return LaunchDescription([
+        DeclareLaunchArgument("namespace", default_value="cell"),
+        DeclareLaunchArgument("feature", default_value="yes"),
+        DeclareLaunchArgument("composed", default_value="false"),
+        GroupAction([
+            PushROSNamespace(ns),
+            SetParameter("use_sim_time", enabled),
+            Node(executable="/bin/echo", name="planner",
+                parameters=[config, {"node_names": ["one", "two"]}],
+                remappings=remaps + [("old", "new")],
+                condition=IfCondition(PythonExpression(["not ", composed, " and ", enabled]))),
+            LoadComposableNodes(
+                condition=IfCondition(composed),
+                target_container=(ns, "/", "host"),
+                composable_node_descriptions=[ComposableNode(name="planner", package="demo",
+                    plugin="demo::Planner", parameters=[config],
+                    extra_arguments=[{"use_intra_process_comms": enabled}])]),
+        ]),
+    ])
+"#,
+    )
+    .unwrap();
+    let mut launcher = Launcher::default();
+    launcher
+        .arguments
+        .insert("config".into(), yaml.display().to_string());
+    launcher
+        .arguments
+        .insert("directory".into(), "/tmp/test".into());
+    let standalone = launcher.plan(&file).unwrap();
+    assert_eq!(standalone.steps.len(), 1);
+    let Action::Process(p) = &standalone.steps[0].action else {
+        panic!()
+    };
+    for arg in [
+        "__ns:=/cell",
+        "use_sim_time:=true",
+        "/tf:=tf",
+        "old:=new",
+        r#"node_names:=["one", "two"]"#,
+    ] {
+        assert!(p.args.iter().any(|s| s == arg), "{arg}");
+    }
+    let docs = yaml_rust2::YamlLoader::load_from_str(p.parameter_yaml.as_ref().unwrap()).unwrap();
+    let params = &docs[0]["cell"]["planner"]["ros__parameters"];
+    assert_eq!(params["enabled"].as_bool(), Some(true));
+    assert_eq!(params["rate"].as_i64(), Some(42));
+    assert_eq!(params["path"].as_str(), Some("/tmp/test/my data"));
+    launcher.arguments.insert("composed".into(), "True".into());
+    launcher.arguments.insert("feature".into(), "off".into());
+    let plan = launcher.plan(&file).unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    let Action::Process(p) = &plan.steps[0].action else {
+        panic!()
+    };
+    let load = p.load.as_ref().unwrap();
+    assert_eq!(load.target, "/cell/host");
+    let c = &load.components[0];
+    assert_eq!(c.namespace, "/cell");
+    assert_eq!(c.parameters["rate"], 42);
+    assert_eq!(c.parameters["enabled"], false);
+    assert_eq!(c.extra_arguments["use_intra_process_comms"], false);
+    assert!(
+        fs::read_to_string(&yaml)
+            .unwrap()
+            .contains("FEATURE_ENABLED")
+    );
+}
+
+#[test]
+fn arbitrary_python_expressions_are_rejected() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("dynamic.py");
+    fs::write(
+        &file,
+        r#"
+from launch import LaunchDescription
+from launch.substitutions import PythonExpression
+from launch.actions import LogInfo
+
+def generate_launch_description():
+    return LaunchDescription([LogInfo(msg=PythonExpression(["1 + 2"]))])
+"#,
+    )
+    .unwrap();
+    let err = Launcher::default().plan(file).unwrap_err();
+    assert!(format!("{err:#}").contains("boolean launch configuration"));
+}

@@ -8,12 +8,12 @@ launch-next [run|plan|check] --demo panda|nav2 [OPTIONS] [NAME:=VALUE ...]
 launch-next [run|plan|check|args] [OPTIONS] PACKAGE FILENAME [NAME:=VALUE ...]
 
   run                   Start and supervise the launch (default)
-  plan, --dry-run       Print the resolved plan as JSON without launching
+  plan, -p, --print     Print the resolved plan as JSON (--dry-run)
   check                 Validate the active graph without launching
-  args, --show-args     Print direct declarations as JSON without expanding
+  args, -s, --show-args Print direct declarations as JSON without expanding
   --prefix PKG=DIR      Installed prefix containing lib/PKG and share/PKG
   --share PKG=DIR       Source or installed package share directory
-  --demo NAME           Native headless example (panda or nav2)
+  --demo NAME           Optional built-in example, independent of launch files
   --timeout SECONDS     Shut down after the specified run time
   --grace SECONDS       Wait per shutdown stage (default 2)
   -h, --help            Show this help
@@ -78,8 +78,8 @@ fn cli() -> Result<ExitCode> {
                 }
                 continue;
             }
-            "--dry-run" => Mode::Plan,
-            "--show-args" => Mode::Args,
+            "--dry-run" | "-p" | "--print" | "--print-description" => Mode::Plan,
+            "-s" | "--show-args" | "--show-arguments" => Mode::Args,
             "run" if inputs.is_empty() && mode.is_none() => Mode::Run,
             "plan" if inputs.is_empty() && mode.is_none() => Mode::Plan,
             "args" if inputs.is_empty() && mode.is_none() => Mode::Args,
@@ -101,21 +101,20 @@ fn cli() -> Result<ExitCode> {
         );
     }
     let mode = mode.unwrap_or(Mode::Run);
+    if !launcher.packages.prefixes.contains_key("nav2_bringup")
+        && let Some(dir) = env::var_os("NAV2_BRINGUP").filter(|dir| !dir.is_empty())
+    {
+        launcher
+            .packages
+            .shares
+            .entry("nav2_bringup".into())
+            .or_insert_with(|| dir.into());
+    }
     let plan = if let Some(name) = demo {
         ensure!(
             inputs.is_empty() && mode != Mode::Args,
             "use run, check or plan with --demo and no file"
         );
-        if name == "nav2"
-            && !launcher.packages.prefixes.contains_key("nav2_bringup")
-            && let Some(dir) = env::var_os("NAV2_BRINGUP").filter(|dir| !dir.is_empty())
-        {
-            launcher
-                .packages
-                .shares
-                .entry("nav2_bringup".into())
-                .or_insert_with(|| dir.into());
-        }
         launcher.demo(&name)?
     } else {
         let file = match inputs.as_slice() {

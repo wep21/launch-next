@@ -27,6 +27,14 @@ pub struct Component {
 }
 
 impl Load {
+    // Nav2 registers its ROS pre-shutdown callbacks in construction order.
+    // An isolated manager can wait for the servers on its own executor. It
+    // should release their bonds before individual servers start shutting down.
+    pub(crate) fn managers_first(&mut self) {
+        self.components
+            .sort_by_key(|c| c.plugin != "nav2_lifecycle_manager::LifecycleManager");
+    }
+
     pub fn process(self) -> Result<Process> {
         ensure!(!self.components.is_empty(), "empty component batch");
         ensure!(
@@ -109,7 +117,17 @@ pub(crate) fn parameters(
     let text = fs::read_to_string(file).with_context(|| file.display().to_string())?;
     let yaml = YamlLoader::load_from_str(&text)?;
     ensure!(yaml.len() == 1, "expected one parameter document");
-    let root = &yaml[0];
+    let matched = select(&yaml[0], node, namespace, into)?;
+    ensure!(
+        matched,
+        "no matching parameters for {} in {}",
+        process::namespace(namespace, node),
+        file.display()
+    );
+    Ok(())
+}
+
+fn select(root: &Yaml, node: &str, namespace: &str, into: &mut Params) -> Result<bool> {
     let full = process::namespace(namespace, node);
     let mut matched = false;
     for selector in ["/**", node, full.as_str()] {
@@ -118,12 +136,17 @@ pub(crate) fn parameters(
             matched = true;
         }
     }
-    ensure!(
-        matched,
-        "no matching parameters for {full} in {}",
-        file.display()
-    );
-    Ok(())
+    let ns = namespace.trim_matches('/');
+    if !ns.is_empty() {
+        for name in [ns, namespace] {
+            let nested = &root[name][node]["ros__parameters"];
+            if !nested.is_badvalue() {
+                flatten(nested, "", into)?;
+                matched = true;
+            }
+        }
+    }
+    Ok(matched)
 }
 
 fn component(
@@ -175,6 +198,10 @@ fn component(
                         eval(item.require("to")?)?
                     ),
                 ]);
+            }
+            "param" if crate::parameters::transformed(item) => {
+                let root = crate::parameters::resolve(item, &eval)?;
+                select(&root, &spec.name, &spec.namespace, &mut spec.parameters)?;
             }
             "param" => process::parameter(item, "", &eval, &mut args)?,
             "extra_arg" => {
@@ -256,4 +283,91 @@ pub(crate) fn build(
         processes.push(client);
     }
     Ok(processes)
+}
+
+// Only coordinate consecutive, simultaneous requests to a container that this
+// plan starts. External containers have an unknown executor and lifetime.
+pub(crate) fn order_isolated_loads(steps: &mut Vec<crate::Step>) {
+    use crate::{Action, Step};
+    fn isolated(p: &Process) -> Option<String> {
+        if p.program.parent()?.file_name()? != "rclcpp_components" {
+            return None;
+        }
+        match p.program.file_name()?.to_str()? {
+            "component_container_isolated" => {}
+            "component_container" if p.args.iter().any(|a| a == "--isolated") => {}
+            _ => return None,
+        }
+        let remap = |key: &str| {
+            p.args.windows(2).find_map(|pair| {
+                if pair[0] == "-r" {
+                    pair[1].strip_prefix(key)
+                } else {
+                    None
+                }
+            })
+        };
+        Some(process::namespace(
+            remap("__ns:=").unwrap_or_default(),
+            remap("__node:=")?,
+        ))
+    }
+    fn request(step: &Step) -> Option<&Load> {
+        let Action::Process(p) = &step.action else {
+            return None;
+        };
+        p.load.as_ref()
+    }
+
+    let mut index = 0;
+    while index < steps.len() {
+        let host = &steps[index];
+        index += 1;
+        let Action::Process(p) = &host.action else {
+            continue;
+        };
+        let Some(target) = isolated(p) else { continue };
+        let Some(first) = steps.get(index) else { break };
+        let Action::Process(client) = &first.action else {
+            continue;
+        };
+        let Some(load) = &client.load else { continue };
+        let count = steps[index..]
+            .iter()
+            .take_while(|step| {
+                let Action::Process(p) = &step.action else {
+                    return false;
+                };
+                step.after == host.after
+                    && p.env == client.env
+                    && p.program == client.program
+                    && p.load
+                        .as_ref()
+                        .is_some_and(|l| l.target == target && l.timeout_sec == load.timeout_sec)
+            })
+            .count();
+        if !steps[index..index + count]
+            .iter()
+            .filter_map(request)
+            .flat_map(|l| &l.components)
+            .any(|c| c.plugin == "nav2_lifecycle_manager::LifecycleManager")
+        {
+            continue;
+        }
+        let (head, tail) = steps.split_at_mut(index + 1);
+        let Action::Process(p) = &mut head[index].action else {
+            unreachable!()
+        };
+        let batch = p.load.as_mut().unwrap();
+        for step in &mut tail[..count - 1] {
+            let Action::Process(p) = &mut step.action else {
+                unreachable!()
+            };
+            batch
+                .components
+                .append(&mut p.load.as_mut().unwrap().components);
+        }
+        batch.managers_first();
+        steps.drain(index + 1..index + count);
+    }
 }

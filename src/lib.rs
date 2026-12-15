@@ -5,6 +5,7 @@ mod components;
 mod demos;
 mod frontend;
 mod packages;
+mod parameters;
 mod planner;
 mod process;
 #[cfg(feature = "python-syntax")]

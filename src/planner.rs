@@ -34,6 +34,7 @@ impl Launcher {
         };
         planner.file(root.as_ref(), &mut scope, Duration::ZERO, 0)?;
         planner.plan.steps.sort_by_key(|s| s.after);
+        crate::components::order_isolated_loads(&mut planner.plan.steps);
         Ok(planner.plan)
     }
 }

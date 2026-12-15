@@ -138,8 +138,8 @@ shell. Close the terminal to leave it.
 ```sh
 source examples/lyrical/setup.sh
 ros2 launch-next examples/hello.launch.xml robot:=robot1
-ros2 launch-next check --demo nav2
-ros2 launch-next --demo nav2 --grace 5
+ros2 launch-next nav2_bringup navigation_launch.py -s
+ros2 launch-next nav2_bringup navigation_launch.py autostart:=false
 # Stop Nav2 with Ctrl-C before running another example.
 ros2 launch-next --demo panda --grace 5
 ```
@@ -149,6 +149,45 @@ For another checkout set `NAV2_BRINGUP` to its package directory.
 Explicit `--share` and `--prefix` options take precedence. The same
 options work with the direct executable. The regular `ros2 launch`
 command continues to use the upstream ROS launch implementation.
+
+## Upstream Nav2 launch files
+
+With the setup above, the CLI finds `navigation_launch.py` and
+`bringup_launch.py` by package and basename and reads their actual contents
+using Ruff. The tested revision declares 12 and 17 direct arguments,
+respectively. The navigation-only file starts 11 servers plus a manager.
+Selecting `use_composition:=true` on that file expects a running container.
+The bringup file can start its own container and include localization.
+
+To reproduce the stationary test, use three terminals at the repository
+root with `source examples/lyrical/setup.sh` and the same unused ROS domain
+in each. This example supplies a fixed pose explicitly. Normal package
+launches do not add TF, select a map or insert a simulator.
+
+```sh
+# Terminal 1 supplies transforms for the example only.
+ros2 launch-next examples/lyrical/stationary_tf.launch.xml
+```
+
+```sh
+# Terminal 2 runs the upstream bringup using its own launch arguments.
+ros2 launch-next nav2_bringup bringup_launch.py \
+  map:="$NAV2_BRINGUP/maps/tb3_sandbox.yaml" \
+  use_keepout_zones:=false use_speed_zones:=false --grace 6
+```
+
+```sh
+# Terminal 3 checks lifecycle states and requests a path, without driving.
+examples/lyrical/demo.sh probe nav2
+```
+
+Both lifecycle managers reported active nodes. The composed run loaded
+15 components, including AMCL and the map server. The probe checked 12
+managed nodes and received 79 poses. A separate run with
+`use_composition:=false` returned the same path length. AMCL localization
+accuracy was not tested. Lifecycle destructor warnings can appear on Ctrl-C.
+The built-in `--demo nav2` has a separate, smaller graph and supplies its
+own fixed transforms.
 
 ## Results and independent verification
 

@@ -2,7 +2,7 @@
 use crate::{
     Packages, Process, Respawn, duration,
     frontend::Entity,
-    packages,
+    packages, parameters,
     substitution::{Scope, boolean},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -50,10 +50,9 @@ pub(crate) fn parameter(
         e.check(&["name", "value"], &["param"])?;
         let name = format!("{prefix}{}", eval(e.require("name")?)?);
         if e.children.is_empty() {
-            args.extend([
-                "-p".into(),
-                format!("{name}:={}", eval(e.require("value")?)?),
-            ]);
+            let value = eval(e.require("value")?)?;
+            let value = if value.is_empty() { "''" } else { &value };
+            args.extend(["-p".into(), format!("{name}:={value}")]);
         } else {
             ensure!(
                 e.get("value").is_none(),
@@ -117,6 +116,7 @@ pub(crate) fn build(
         Some(None) => String::new(),
         None => env::var("PATH").unwrap_or_default(),
     };
+    let mut parameter_yaml = None;
     let mut command = if node {
         let exec = eval(e.require("exec")?)?;
         let program = match attr("pkg")? {
@@ -146,6 +146,13 @@ pub(crate) fn build(
                     let to = eval(child.require("to")?)?;
                     cmd.extend(["-r".into(), format!("{from}:={to}")]);
                 }
+                "param" if parameters::transformed(child) => {
+                    ensure!(
+                        parameter_yaml.is_none(),
+                        "multiple generated parameter files per node are unsupported"
+                    );
+                    parameter_yaml = Some(parameters::emit(&parameters::resolve(child, &eval)?)?);
+                }
                 "param" => parameter(child, "", &eval, &mut cmd)?,
                 _ => {}
             }
@@ -159,6 +166,7 @@ pub(crate) fn build(
     *head = program.display().to_string();
     let mut prefix = words("launch-prefix")?;
     let mut process = Process::new(&program);
+    process.parameter_yaml = parameter_yaml;
     if !prefix.is_empty() {
         process.program = packages::program(&prefix[0], &search_path, workdir)?;
         prefix.remove(0);

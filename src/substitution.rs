@@ -180,6 +180,11 @@ impl Resolver<'_> {
                 }
             }
             ("equals", 2) => (arg(0)? == arg(1)?).to_string(),
+            ("config-as-bool", 1) => matches!(
+                arg(0)?.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            )
+            .to_string(),
             ("not-equals", 2) => (arg(0)? != arg(1)?).to_string(),
             ("not", 1) => (!flag(0)?).to_string(),
             ("and", 2) | ("all", 1..) => {

@@ -324,9 +324,6 @@ impl Demo<'_> {
             }
         }
         if composed {
-            // Register the manager's pre-shutdown callback before the managed
-            // nodes start dropping their bonds. Its executor waits for discovery.
-            batch.rotate_right(1);
             let mut container =
                 self.exec("rclcpp_components", "component_container", "nav2_container")?;
             // Each lifecycle server gets its own executor, like the standalone processes.
@@ -334,14 +331,13 @@ impl Demo<'_> {
             // Nested costmaps consume their own sections from global ROS arguments.
             container.parameter_yaml = Some(yaml);
             self.push(container);
-            self.push(
-                Load {
-                    target: "/nav2_container".into(),
-                    timeout_sec: 60.,
-                    components: batch,
-                }
-                .process()?,
-            );
+            let mut load = Load {
+                target: "/nav2_container".into(),
+                timeout_sec: 60.,
+                components: batch,
+            };
+            load.managers_first();
+            self.push(load.process()?);
         }
         Ok(())
     }

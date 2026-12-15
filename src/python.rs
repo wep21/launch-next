@@ -2,7 +2,7 @@
 //! syntax translation only. Never load modules or execute Python code.
 use crate::frontend::Entity;
 use anyhow::{Context, Result, bail, ensure};
-use ruff_python_ast::{Expr, ExprCall, Stmt};
+use ruff_python_ast::{Expr, ExprCall, Operator, Stmt};
 use ruff_python_parser::parse_module;
 use ruff_text_size::Ranged;
 use std::collections::BTreeMap;
@@ -15,6 +15,8 @@ enum Value {
     Dict(Vec<(String, Value)>),
     Condition(String, String),
     Action(Entity),
+    Rewrite(Entity),
+    ParameterFile(Entity),
     Description(Vec<Entity>),
 }
 
@@ -68,7 +70,7 @@ impl Value {
             Self::Literal(s) | Self::Text(s) | Self::Condition(_, s) => s.len(),
             Self::List(items) => items.iter().map(Value::cost).sum(),
             Self::Dict(items) => items.iter().map(|(k, v)| k.len() + v.cost()).sum(),
-            Self::Action(e) => entity(e),
+            Self::Action(e) | Self::Rewrite(e) | Self::ParameterFile(e) => entity(e),
             Self::Description(items) => items.iter().map(entity).sum(),
         }
     }
@@ -119,7 +121,9 @@ pub(crate) fn compile(source: &str) -> Result<Vec<Entity>> {
                     !f.is_async
                         && f.parameters.is_empty()
                         && f.decorator_list.is_empty()
-                        && f.returns.is_none()
+                        && f.returns.as_ref().is_none_or(|ret| compiler
+                            .symbol(ret, 0)
+                            .is_ok_and(|s| s == "launch.LaunchDescription"))
                         && generator.replace(f).is_none(),
                     "expected one undecorated generate_launch_description()"
                 );
@@ -155,7 +159,7 @@ impl Compiler<'_> {
         ensure!(
             matches!(
                 path.split('.').next(),
-                Some("launch" | "launch_ros" | "os" | "ament_index_python")
+                Some("launch" | "launch_ros" | "os" | "ament_index_python" | "nav2_common")
             ),
             "unsupported import '{path}'"
         );
@@ -276,6 +280,11 @@ impl Compiler<'_> {
                     .context("Python expansion budget exceeded")?;
                 value.clone()
             }
+            Expr::BinOp(b) if b.op == Operator::Add => {
+                let mut left = self.eval(&b.left, depth + 1)?.list()?;
+                left.extend(self.eval(&b.right, depth + 1)?.list()?);
+                Value::List(left)
+            }
             Expr::List(l) => sequence(&l.elts)?,
             Expr::Tuple(t) => sequence(&t.elts)?,
             Expr::Dict(d) => {
@@ -323,6 +332,12 @@ impl Compiler<'_> {
                 &["namespace"]
             }
             "launch.substitutions.LaunchConfiguration" => &["variable_name"],
+            "nav2_common.launch.LaunchConfigAsBool" => &["name"],
+            "launch.substitutions.PythonExpression" => &["expression"],
+            "launch.substitutions.EqualsSubstitution"
+            | "launch.substitutions.NotEqualsSubstitution" => &["left", "right"],
+            "launch_ros.actions.SetParameter" => &["name", "value"],
+            "launch_ros.descriptions.ParameterFile" => &["param_file"],
             "launch.substitutions.PathJoinSubstitution" => &["substitutions"],
             "launch_ros.substitutions.FindPackageShare"
             | "ament_index_python.packages.get_package_share_directory" => &["package"],
@@ -416,8 +431,92 @@ fn child<const N: usize>(tag: &str, fields: [(&str, String); N]) -> Entity {
     }
 }
 
+// Recognize structural boolean patterns before any arguments are substituted.
+// Never evaluate a string as a Python expression.
+fn boolean_expression(parts: Vec<Value>) -> Result<Value> {
+    let mut parts = parts.as_slice();
+    let negated = matches!(parts.first(),Some(Value::Literal(op)) if op.trim()=="not");
+    if negated {
+        parts = &parts[1..];
+    }
+    let operand = |v: &Value| match v {
+        Value::Text(s) if s.starts_with("$(config-as-bool ") => Ok(s.clone()),
+        _ => bail!("expected a boolean launch configuration"),
+    };
+    let (first, tail) = parts.split_first().context("empty PythonExpression")?;
+    let mut out = operand(first)?;
+    if negated {
+        out = format!("$(not {out})");
+    }
+    match tail {
+        [] => {}
+        [Value::Literal(op), right] if matches!(op.trim(), "and" | "or") => {
+            out = format!("$({} {out} {})", op.trim(), operand(right)?);
+        }
+        _ => bail!("unsupported PythonExpression"),
+    }
+    Ok(Value::Text(out))
+}
+
 fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
     let (tag, fields): (&str, &[(&str, &str)]) = match name {
+        "nav2_common.launch.LaunchConfigAsBool" => {
+            let key = words(vec![take(args, "name")?])?;
+            return Ok(Value::Text(format!("$(config-as-bool $(var {key}))")));
+        }
+        "launch.substitutions.EqualsSubstitution"
+        | "launch.substitutions.NotEqualsSubstitution" => {
+            let op = if name.ends_with(".EqualsSubstitution") {
+                "equals"
+            } else {
+                "not-equals"
+            };
+            let pair = words(vec![take(args, "left")?, take(args, "right")?])?;
+            return Ok(Value::Text(format!("$({op} {pair})")));
+        }
+        "launch.substitutions.PythonExpression" => {
+            return boolean_expression(take(args, "expression")?.list()?);
+        }
+        "nav2_common.launch.RewrittenYaml" => {
+            let mut e = child("param", [("from", take(args, "source_file")?.text()?)]);
+            for key in ["root_key", "convert_types"] {
+                if let Some(value) = args.remove(key) {
+                    e.attrs.insert(key.into(), value.text()?);
+                }
+            }
+            for (field, tag) in [
+                ("param_rewrites", "rewrite_param"),
+                ("value_rewrites", "rewrite_value"),
+            ] {
+                if let Some(values) = args.remove(field) {
+                    let Value::Dict(entries) = values else {
+                        bail!("expected a rewrite mapping")
+                    };
+                    for (key, value) in entries {
+                        ensure!(
+                            tag != "rewrite_param" || !key.contains('.'),
+                            "dotted parameter rewrites are unsupported"
+                        );
+                        e.children
+                            .push(child(tag, [("name", key), ("value", value.text()?)]));
+                    }
+                }
+            }
+            return Ok(Value::Rewrite(e));
+        }
+        "launch_ros.descriptions.ParameterFile" => {
+            let mut e = match take(args, "param_file")? {
+                Value::Rewrite(e) => e,
+                other => child("param", [("from", other.text()?)]),
+            };
+            if let Some(allow) = args.remove("allow_substs") {
+                e.attrs.insert("allow_substs".into(), allow.text()?);
+            }
+            return Ok(Value::ParameterFile(e));
+        }
+        "launch_ros.actions.SetParameter" => {
+            ("set_parameter", &[("name", "name"), ("value", "value")])
+        }
         "launch.LaunchDescription" => {
             let list = args
                 .remove("initial_entities")
@@ -532,6 +631,21 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
     };
     for &(key, dest) in fields {
         if let Some(v) = args.remove(key) {
+            if dest == "target"
+                && let Value::List(parts) = v
+            {
+                let target = match parts.as_slice() {
+                    // An explicit (namespace, '/', name) tuple already includes
+                    // the namespace. Avoid applying PushROSNamespace twice.
+                    [ns, Value::Literal(sep), node] if sep == "/" => {
+                        join_path(vec![Value::Literal("/".into()), ns.clone(), node.clone()])?
+                            .text()?
+                    }
+                    _ => format!("$(string-join '' {})", words(parts)?),
+                };
+                e.attrs.insert(dest.into(), target);
+                continue;
+            }
             e.attrs.insert(dest.into(), v.text()?);
         }
     }
@@ -613,7 +727,9 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
                         match item {
                             Value::Dict(entries) => {
                                 for (k, v) in entries {
-                                    let value = if tag == "composable_node" {
+                                    let value = if tag == "composable_node"
+                                        || matches!(v, Value::List(_))
+                                    {
                                         v.parameter()?
                                     } else {
                                         v.text()?
@@ -622,6 +738,7 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
                                         .push(child("param", [("name", k), ("value", value)]));
                                 }
                             }
+                            Value::ParameterFile(file) => e.children.push(file),
                             Value::Text(path) | Value::Literal(path) => {
                                 e.children.push(child("param", [("from", path)]))
                             }

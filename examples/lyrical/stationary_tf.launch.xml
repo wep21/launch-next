@@ -1,0 +1,11 @@
+<launch>
+  <!-- Fixed transforms for an isolated test of tb3_sandbox. No robot or simulator. -->
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="tf_map_odom"
+        args="--frame-id map --child-frame-id odom --x -0.5 --y 0.5"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="tf_odom_base"
+        args="--frame-id odom --child-frame-id base_footprint"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="tf_base_link"
+        args="--frame-id base_footprint --child-frame-id base_link"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="tf_base_scan"
+        args="--frame-id base_link --child-frame-id base_scan"/>
+</launch>

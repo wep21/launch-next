@@ -4,6 +4,7 @@ use std::{env, io, path::PathBuf, process::ExitCode, time::Duration};
 
 const HELP: &str = "\
 launch-next [run|plan|check|args] [OPTIONS] FILE [NAME:=VALUE ...]
+launch-next [run|plan|check] --demo panda|nav2 [OPTIONS] [NAME:=VALUE ...]
 launch-next [run|plan|check|args] [OPTIONS] PACKAGE FILENAME [NAME:=VALUE ...]
 
   run                   Start and supervise the launch (default)
@@ -12,6 +13,7 @@ launch-next [run|plan|check|args] [OPTIONS] PACKAGE FILENAME [NAME:=VALUE ...]
   args, --show-args     Print direct declarations as JSON without expanding
   --prefix PKG=DIR      Installed prefix containing lib/PKG and share/PKG
   --share PKG=DIR       Source or installed package share directory
+  --demo NAME           Native headless example (panda or nav2)
   --timeout SECONDS     Shut down after the specified run time
   --grace SECONDS       Wait per shutdown stage (default 2)
   -h, --help            Show this help
@@ -34,6 +36,7 @@ fn cli() -> Result<ExitCode> {
     let mut options = Options::default();
     let mut mode = None;
     let mut inputs = Vec::new();
+    let mut demo = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let option = match arg.as_str() {
@@ -44,6 +47,11 @@ fn cli() -> Result<ExitCode> {
             "-V" | "--version" => {
                 println!("launch-next {}", env!("CARGO_PKG_VERSION"));
                 return Ok(ExitCode::SUCCESS);
+            }
+            "--demo" => {
+                ensure!(demo.is_none(), "choose one demo");
+                demo = Some(args.next().context("missing demo name")?);
+                continue;
             }
             "--share" | "--prefix" => {
                 let value = args.next().context("missing PKG=DIR")?;
@@ -92,18 +100,26 @@ fn cli() -> Result<ExitCode> {
             "choose only one launch mode"
         );
     }
-    let file = match inputs.as_slice() {
-        [file] => PathBuf::from(file),
-        [pkg, filename] => launcher.packages.launch_file(pkg, filename)?,
-        _ => bail!("{HELP}"),
-    };
     let mode = mode.unwrap_or(Mode::Run);
-    if mode == Mode::Args {
-        serde_json::to_writer_pretty(io::stdout().lock(), &arguments(&file)?)?;
-        println!();
-        return Ok(ExitCode::SUCCESS);
-    }
-    let plan = launcher.plan(file)?;
+    let plan = if let Some(name) = demo {
+        ensure!(
+            inputs.is_empty() && mode != Mode::Args,
+            "use run, check or plan with --demo and no file"
+        );
+        launcher.demo(&name)?
+    } else {
+        let file = match inputs.as_slice() {
+            [file] => PathBuf::from(file),
+            [pkg, filename] => launcher.packages.launch_file(pkg, filename)?,
+            _ => bail!("{HELP}"),
+        };
+        if mode == Mode::Args {
+            serde_json::to_writer_pretty(io::stdout().lock(), &arguments(&file)?)?;
+            println!();
+            return Ok(ExitCode::SUCCESS);
+        }
+        launcher.plan(file)?
+    };
     match mode {
         Mode::Plan => {
             serde_json::to_writer_pretty(io::stdout().lock(), &plan)?;

@@ -99,6 +99,9 @@ fn yaml_entity(tag: &str, body: &Yaml, depth: usize) -> Result<Entity> {
     {
         let name = key.as_str().context("expected attribute name")?;
         let value = match val {
+            Yaml::Array(_) if name == "value" && matches!(tag, "param" | "extra_arg") => {
+                serde_json::to_string(&crate::components::scalar(val)?)?
+            }
             Yaml::Array(items) => {
                 for item in items {
                     out.children.push(if name == "children" {

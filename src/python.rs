@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone)]
 enum Value {
+    Literal(String),
     Text(String),
     List(Vec<Value>),
     Dict(Vec<(String, Value)>),
@@ -20,7 +21,7 @@ enum Value {
 impl Value {
     fn text(self) -> Result<String> {
         match self {
-            Self::Text(s) => Ok(s),
+            Self::Literal(s) | Self::Text(s) => Ok(s),
             _ => bail!("expected a scalar or substitution"),
         }
     }
@@ -40,6 +41,23 @@ impl Value {
         self.list()?.into_iter().map(Value::action).collect()
     }
 
+    // Preserve literal strings (including "true" and "123") when translating
+    // a typed Python parameter to the frontend's YAML value representation.
+    fn parameter(self) -> Result<String> {
+        match self {
+            Self::Literal(s) => Ok(serde_json::to_string(&s)?),
+            Self::Text(s) => Ok(s),
+            Self::List(items) => {
+                let values = items
+                    .into_iter()
+                    .map(Self::parameter)
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("[{}]", values.join(", ")))
+            }
+            _ => bail!("expected a parameter scalar or array"),
+        }
+    }
+
     // Bound copying when a name is repeatedly referenced in nested lists.
     fn cost(&self) -> usize {
         fn entity(e: &Entity) -> usize {
@@ -47,7 +65,7 @@ impl Value {
                 + e.children.iter().map(entity).sum::<usize>()
         }
         1 + match self {
-            Self::Text(s) | Self::Condition(_, s) => s.len(),
+            Self::Literal(s) | Self::Text(s) | Self::Condition(_, s) => s.len(),
             Self::List(items) => items.iter().map(Value::cost).sum(),
             Self::Dict(items) => items.iter().map(|(k, v)| k.len() + v.cost()).sum(),
             Self::Action(e) => entity(e),
@@ -238,7 +256,7 @@ impl Compiler<'_> {
                     !text.contains("$("),
                     "XML substitutions in Python literals are unsupported"
                 );
-                Value::Text(text.to_owned())
+                Value::Literal(text.to_owned())
             }
             Expr::NumberLiteral(n) => Value::Text(self.source[n.range()].to_owned()),
             Expr::BooleanLiteral(b) => Value::Text(b.value.to_string()),
@@ -479,8 +497,24 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
         "launch_ros.actions.PushROSNamespace" | "launch_ros.actions.PushRosNamespace" => {
             ("push_ros_namespace", &[("namespace", "namespace")])
         }
-        "launch_ros.actions.Node" => (
-            "node",
+        "launch_ros.descriptions.ComposableNode" => (
+            "composable_node",
+            &[
+                ("package", "pkg"),
+                ("plugin", "plugin"),
+                ("name", "name"),
+                ("namespace", "namespace"),
+            ],
+        ),
+        "launch_ros.actions.LoadComposableNodes" => {
+            ("load_composable_node", &[("target_container", "target")])
+        }
+        "launch_ros.actions.Node" | "launch_ros.actions.ComposableNodeContainer" => (
+            if name.ends_with(".Node") {
+                "node"
+            } else {
+                "node_container"
+            },
             &[
                 ("package", "pkg"),
                 ("executable", "exec"),
@@ -507,6 +541,20 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
         };
         e.attrs.insert(key, value);
     }
+    if matches!(tag, "node_container" | "load_composable_node") {
+        if let Some(descriptions) = args.remove("composable_node_descriptions") {
+            e.children = descriptions.actions()?;
+            ensure!(
+                e.children.iter().all(|c| c.tag == "composable_node"),
+                "expected ComposableNode descriptions"
+            );
+        } else {
+            ensure!(
+                tag == "node_container",
+                "missing composable_node_descriptions"
+            );
+        }
+    }
     match tag {
         "timer" | "group" => e.children = take(args, "actions")?.actions()?,
         "arg" => {
@@ -528,7 +576,7 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
                 }
             }
         }
-        "node" | "executable" => {
+        "node" | "node_container" | "composable_node" | "executable" => {
             for key in [
                 "cwd",
                 "output",
@@ -565,12 +613,34 @@ fn construct(name: &str, args: &mut Fields, line: usize) -> Result<Value> {
                         match item {
                             Value::Dict(entries) => {
                                 for (k, v) in entries {
+                                    let value = if tag == "composable_node" {
+                                        v.parameter()?
+                                    } else {
+                                        v.text()?
+                                    };
                                     e.children
-                                        .push(child("param", [("name", k), ("value", v.text()?)]));
+                                        .push(child("param", [("name", k), ("value", value)]));
                                 }
                             }
-                            Value::Text(path) => e.children.push(child("param", [("from", path)])),
+                            Value::Text(path) | Value::Literal(path) => {
+                                e.children.push(child("param", [("from", path)]))
+                            }
                             _ => bail!("expected a parameter dictionary or file"),
+                        }
+                    }
+                }
+                if tag == "composable_node"
+                    && let Some(extras) = args.remove("extra_arguments")
+                {
+                    for item in extras.list()? {
+                        let Value::Dict(entries) = item else {
+                            bail!("expected extra_arguments as a list of dictionaries")
+                        };
+                        for (key, value) in entries {
+                            e.children.push(child(
+                                "extra_arg",
+                                [("name", key), ("value", value.parameter()?)],
+                            ));
                         }
                     }
                 }

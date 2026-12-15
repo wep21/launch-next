@@ -21,7 +21,10 @@ ruff_text_size = { version = "=0.0.24", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 signal-hook = "0.3"
+tempfile = "3"
 yaml-rust2 = { version = "0.10", default-features = false }
 
-[dev-dependencies]
-tempfile = "3"
+[workspace]
+members = ["ros"]
+default-members = ["."]
+resolver = "3"

@@ -159,3 +159,36 @@ fn timeout_interrupt_and_term_reap_the_process_group() {
         }
     }
 }
+
+#[test]
+fn generated_parameters_exist_only_while_the_child_runs() {
+    use launch_next::{Action, Options, Outcome, Plan, Process, run};
+
+    let d = tempdir().unwrap();
+    script(
+        d.path(),
+        "reader",
+        r#"#!/bin/sh
+set -eu
+test "$1" = "--ros-args"
+test "$2" = "--params-file"
+test "$4" = "-r"
+printf '%s' "$3" > name
+cat "$3" > snapshot
+"#,
+    );
+    let contents = "/**:\n  ros__parameters:\n    count: 5\n";
+    let mut p = Process::new(d.path().join("reader"));
+    p.cwd = Some(d.path().to_owned());
+    p.args = vec!["--ros-args".into(), "-r".into(), "from:=to".into()];
+    p.parameter_yaml = Some(contents.into());
+    let mut plan = Plan::default();
+    plan.push(Duration::ZERO, Action::Process(p));
+    assert_eq!(run(&plan, &Options::default()).unwrap(), Outcome::Finished);
+    assert_eq!(
+        fs::read_to_string(d.path().join("snapshot")).unwrap(),
+        contents
+    );
+    let name = fs::read_to_string(d.path().join("name")).unwrap();
+    assert!(!Path::new(&name).exists());
+}

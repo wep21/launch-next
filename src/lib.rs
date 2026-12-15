@@ -1,6 +1,8 @@
 //! Plan declarative launches without executing them, then supervise the plan.
 #![forbid(unsafe_code)]
 
+mod components;
+mod demos;
 mod frontend;
 mod packages;
 mod planner;
@@ -13,6 +15,7 @@ mod substitution;
 use serde::Serialize;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
+pub use components::{Component, Load};
 pub use frontend::{Argument, arguments};
 pub use packages::Packages;
 pub use planner::Launcher;
@@ -56,6 +59,12 @@ pub struct Process {
     pub cwd: Option<PathBuf>,
     pub shutdown_on_exit: bool,
     pub respawn: Option<Respawn>,
+    /// A one-shot LoadNode client. Delivered on stdin to the native ROS helper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<Load>,
+    /// Resolved ROS parameter YAML, materialized only while this process runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter_yaml: Option<String>,
 }
 
 impl Process {
@@ -73,6 +82,8 @@ impl Process {
             cwd: None,
             shutdown_on_exit: false,
             respawn: None,
+            load: None,
+            parameter_yaml: None,
         }
     }
 }

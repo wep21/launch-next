@@ -206,7 +206,7 @@ fn unsupported_syntax_required_values_and_cycles_have_diagnostics() {
         ),
         ("<launch><log message='$(var x'/></launch>", "unterminated"),
         (
-            "<launch><node_container/></launch>",
+            "<launch><unknown_action/></launch>",
             "unsupported launch action",
         ),
         (

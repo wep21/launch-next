@@ -8,7 +8,7 @@ usual runtime environment.
 This is an independent Unix prototype. It supports XML, YAML, a restricted
 subset of Python launch syntax and native Rust plans. Existing ROS 2 launch
 files can use features outside this subset. The compatibility limits below
-matter for larger systems such as Autoware and MoveIt.
+matter for larger systems such as Autoware, MoveIt and Nav2.
 
 ## Run the example
 
@@ -51,6 +51,47 @@ Both a file path and a package plus a unique filename are accepted.
 "$bin" plan --prefix tf2_ros=/path/to/install examples/frames.launch.xml
 ```
 
+## ROS components, MoveIt, Nav2 and Autoware
+
+The optional Rust executable `launch-next-ros` sends
+`composition_interfaces/srv/LoadNode` requests using the installed ROS 2
+C libraries. The planner and supervisor build independently of ROS.
+With a sourced ROS 2 Lyrical installation, development headers and libclang,
+build both executables in the same directory.
+
+```sh
+cargo build --release --locked -p launch-next -p launch-next-ros
+bin=target/release/launch-next
+"$bin" check examples/components.launch.xml
+"$bin" run examples/components.launch.xml
+```
+
+The [component example](examples/components.launch.xml) starts a container
+and loads a static transform broadcaster. `LAUNCH_NEXT_ROS` can point to an
+alternate helper executable. `plan` and `check` do not contact a running
+container or verify plugin availability. During `run`, the helper waits for
+discovery and loads each batch in order. A timeout or a rejected request
+stops the launch. Components already loaded in an external container remain
+there. The client cannot roll them back.
+
+See the [headless demos and verification guide](examples/lyrical/README.md)
+for the required packages, loopback setup and macOS plugin workaround.
+Use a dedicated ROS domain with no robot drivers. Run one example at a time.
+
+```sh
+"$bin" run --grace 5 --demo panda
+"$bin" run --grace 5 --demo nav2 --share nav2_bringup=/path/to/navigation2/nav2_bringup
+"$bin" run --grace 5 --demo nav2 --share nav2_bringup=/path/to/navigation2/nav2_bringup use_composition:=false
+"$bin" run --grace 5 --share autoware_mission_planner=/path/to/autoware_core/planning/autoware_mission_planner examples/autoware.launch.xml
+```
+
+Panda and Nav2 use [native Rust plans](src/demos.rs) built from installed
+models, maps and configuration. The [Autoware subset](examples/autoware.launch.xml)
+includes the Mission Planner and voxel filter XML files. These examples
+do not evaluate arbitrary upstream Python launch programs.
+
+## CLI
+
 | Mode or flag | Behavior |
 | --- | --- |
 | `args`, `--show-args` | Print direct argument declarations as JSON. Defaults remain symbolic. Includes are unopened. |
@@ -59,6 +100,7 @@ Both a file path and a package plus a unique filename are accepted.
 | `run` | Run the plan. This is the default mode when omitted. |
 | `--share PKG=DIR` | Supply a package share directly, including a source tree. |
 | `--prefix PKG=DIR` | Supply an installation prefix with `share/PKG` and `lib/PKG`. |
+| `--demo panda`, `--demo nav2` | Build a native example instead of reading a launch file. Supports run, plan and check. |
 | `--timeout N` | Request shutdown after N seconds of execution. |
 | `--grace N` | Allow N seconds for each shutdown stage. The default is 2. |
 
@@ -100,11 +142,19 @@ leave `Options::catch_signals` disabled and request cancellation through
   parameters and parameter files. The planner emits explicit `--ros-args`
   tokens. Scoped defaults include `push_ros_namespace`, `set_parameter`,
   `set_parameters_from_file` and `set_remap`.
+- `node_container` and `load_composable_node` support nested `composable_node`
+  descriptions with names, namespaces, remaps, parameters, `extra_arg`
+  and conditions. `load_timeout` defaults to 30 seconds for discovery and
+  each response. Parameters support booleans, signed integers, doubles,
+  strings and nonempty arrays of one type. File selectors are `/**`, the
+  node name and its absolute name. Automatic reloading on respawn is unsupported.
 - Each process has a separate process group, closed stdin and inherited stdout
   and stderr. Process options include `cwd`, `env`, `launch-prefix`,
   `output="screen"`, `on_exit="shutdown"`, `respawn`, `respawn_delay` and
   `respawn_max_retries`. A configured respawn applies to any exit, with a
   minimum delay of 10 ms. Shutdown takes precedence over retries.
+  The component helper receives its typed request via stdin. Generated
+  parameter files exist only for the lifetime of their process.
 - Shutdown cancels queued actions and signals remaining process groups with
   SIGINT, then SIGTERM, then SIGKILL. The launcher waits for its direct children.
   Descendants that leave their process group are outside its control. A spawn
@@ -124,12 +174,13 @@ same numeric codes.
 The default `python-syntax` feature uses Ruff's Rust parser. It recognizes
 explicit imports, single assignments, lists, dictionaries, selected
 substitutions, `LaunchDescription`, `add_action` and a limited set of action
-constructors. It translates those calls into the same action tree as XML
+constructors, including `ComposableNodeContainer`, `ComposableNode` and
+`LoadComposableNodes` with a string target. It translates those calls into the same action tree as XML
 and YAML. No modules are imported. See [the compiler](src/python.rs) and
 [syntax tests](tests/python_syntax.rs).
 
 Arbitrary Python semantics, helper functions, `OpaqueFunction`, Python control
-flow, custom frontend plugins, component loading, lifecycle orchestration,
+flow, custom frontend plugins, general lifecycle orchestration,
 ROS-time timers and general event handlers are outside this prototype.
 `$(eval ...)`, `$(command ...)`, `shell=true` and parameter file substitution
 are rejected. Planning resolves all active paths before any child starts.
@@ -145,6 +196,10 @@ cargo fmt --all --check
 cargo test --locked
 cargo test --locked --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
+
+# With ROS 2 headers, libraries and libclang
+cargo test --locked -p launch-next-ros
+cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
 
 See [measurements and coverage](benchmarks/README.md) for the startup

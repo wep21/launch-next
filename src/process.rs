@@ -32,7 +32,7 @@ pub(crate) fn namespace(parent: &str, child: &str) -> String {
     }
 }
 
-fn parameter(
+pub(crate) fn parameter(
     e: &Entity,
     prefix: &str,
     eval: &impl Fn(&str) -> Result<String>,

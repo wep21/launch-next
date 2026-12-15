@@ -245,6 +245,11 @@ impl Planner<'_> {
                 };
                 s.ros.extend(pair);
             }
+            "node_container" | "load_composable_node" => {
+                for p in crate::components::build(e, s, file, packages)? {
+                    self.plan.push(after, Action::Process(p));
+                }
+            }
             "node" | "executable" => {
                 self.plan.push(
                     after,

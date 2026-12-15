@@ -1,0 +1,148 @@
+# ROS 2 Lyrical examples
+
+These headless examples use Rust for launch planning, supervision and component
+requests. The ROS servers and plugins are external executables and shared
+libraries. An optional Python client checks the running systems independently.
+
+Use a private, unused ROS domain on a machine disconnected from real robots.
+The examples provide fixed transforms and test data. The Autoware probe
+publishes synthetic sensor messages. No probe requests trajectory execution,
+navigation or vehicle control.
+
+## Run with an existing ROS installation
+
+Source the matching ROS environment. Install libclang and the development
+packages for `rcl`, `composition_interfaces`, `rcl_interfaces`, `rosidl_runtime_c`
+and `rcutils`. Rebuild the helper after switching ROS distributions. From the
+repository root, build and select an unused domain.
+
+```sh
+cargo build --release --locked -p launch-next -p launch-next-ros
+bin=target/release/launch-next
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export ROS_DOMAIN_ID=189
+```
+
+### MoveIt Panda
+
+```sh
+"$bin" check --demo panda
+"$bin" run --grace 5 --demo panda
+```
+
+The plan starts `robot_state_publisher`, a static transform from `world` to
+`panda_link0` and `move_group`. It uses the plain Panda URDF and SRDF from
+`moveit_resources_panda_description` and `moveit_resources_panda_moveit_config`,
+kinematics, joint limits, the simple controller manager configuration and OMPL.
+With `moveit_ros_perception` installed it also configures the supplied point
+cloud updater. The demo has no live sensor or controller. Trajectory execution
+is disabled. Provide an explicit start state in planning requests. An optional
+`rviz:=true` adds RViz when installed. The graphical session was not tested.
+
+### Nav2
+
+Use the Lyrical `navigation2` servers, including route, docking and following.
+The default reads `nav2_bringup` from the ament index. A
+[source checkout](https://github.com/ros-navigation/navigation2/tree/97507ab7615d4e1c129393823eee127f2e5f6bc8/nav2_bringup)
+works when the package data is absent from the installation.
+
+```sh
+bringup=/path/to/navigation2/nav2_bringup
+"$bin" run --grace 5 --demo nav2 --share nav2_bringup="$bringup"
+# In a separate run, start each server as a process.
+"$bin" run --grace 5 --demo nav2 --share nav2_bringup="$bringup" use_composition:=false
+```
+
+The default starts a container with isolated executors, a lifecycle manager,
+a map server and eleven navigation servers. The manager loads first to
+register its shutdown callback before the managed nodes. The demo uses
+`params/nav2_params.yaml`, `maps/tb3_sandbox.yaml`, wall time and a stationary
+TF tree at (−0.5, 0.5) in the map frame. It provides no simulator, AMCL, scan
+publisher or base driver. Keepout and speed zone filters are disabled.
+`params_file:=...`, `map:=...`, `graph:=...` and `autostart:=false` override
+the inputs. The fixed pose and probe coordinates assume the supplied map.
+
+### Autoware Core subset
+
+Set `AUTOWARE_CORE` to the [tested source revision](https://github.com/autowarefoundation/autoware_core/tree/15a891d6b6f0939456b1b1b8c1b1159d708d5804).
+Install the map projection loader, lanelet map loader, test utilities,
+vehicle info utilities, Mission Planner and downsample filters.
+
+```sh
+export AUTOWARE_CORE=/path/to/autoware_core
+"$bin" run --grace 5 \
+  --share "autoware_mission_planner=$AUTOWARE_CORE/planning/autoware_mission_planner" \
+  --share "autoware_downsample_filters=$AUTOWARE_CORE/sensing/autoware_downsample_filters" \
+  examples/autoware.launch.xml \
+  "vehicle_info:=$AUTOWARE_CORE/description/autoware_sample_vehicle_description/config/vehicle_info.param.yaml"
+```
+
+The [parent XML](../autoware.launch.xml) supplies a test Lanelet2 map and
+projector, scopes the vehicle parameters and includes two unmodified upstream
+XML files. The RoboStack 1.7.0 Mission Planner XML references an additional
+`autoware_glog_component` absent from the tested installation. The selected
+source revision avoids that dependency. Its `component_container_mt` logs
+a deprecation warning on Lyrical. The planner waits for odometry until the
+test client runs. Full `autoware.launch.xml` bringup, localization, vehicle
+interfaces and driving are outside this example.
+
+## Reproduce on Apple Silicon
+
+The [Pixi environment](pixi.toml) targets macOS 15 or newer and includes the
+ROS packages, Python 3.14 and build dependencies. Use Xcode, Rust 1.98 or
+newer and Pixi. These commands assume the repository root and the two
+source checkouts above. Neither checkout needs a build.
+
+```sh
+dir="$PWD/examples/lyrical"
+pixi install --manifest-path "$dir/pixi.toml"
+export AMENT_PREFIX_PATH="$dir/.pixi/envs/default"
+export LIBCLANG_PATH="$(dirname "$(xcrun --find clang)")/../lib"
+export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $(xcrun --sdk macosx --show-sdk-path)"
+cargo build --locked --release -p launch-next -p launch-next-ros
+"$dir/build-rcutils.sh"
+export NAV2_BRINGUP=/path/to/navigation2/nav2_bringup
+export AUTOWARE_CORE=/path/to/autoware_core
+export ROS_DOMAIN_ID=189
+"$dir/demo.sh" nav2 check
+"$dir/demo.sh" nav2 --timeout 120
+```
+
+On this Mac, stock ROS processes could segfault while tearing down dynamically
+loaded C++ plugins after a successful planning request. Matching the package
+build numbers alone did not resolve it. The optional
+[overlay script](build-rcutils.sh) downloads the checksum-verified
+[rcutils 7.1.3 source](https://github.com/ros2-gbp/rcutils-release/tree/release/lyrical/rcutils/7.1.3-1)
+and adds `RTLD_NODELETE` to the plugin load call. The script builds under
+`target/lyrical-rcutils` and leaves the original ROS installation intact.
+[demo.sh](demo.sh) selects the overlay only for its child if present.
+Loaded code stays mapped until process exit, which can increase memory use.
+This workaround is specific to these macOS experiments.
+
+The wrapper restricts Cyclone DDS to loopback with multicast disabled.
+Set `LAUNCH_NEXT_PREFIX` to reuse another equivalent Pixi prefix. Sibling
+checkouts named `navigation2` and `autoware_core` are detected by default.
+The wrapper accepts `panda`, `nav2`, `autoware` or `components`, followed
+by an optional `check`, `plan` or `run` and launch options. Stop each run
+with Ctrl-C before starting another.
+
+## Results and independent verification
+
+In a second terminal with the same domain and prefix, run the matching
+[probe](probe.py) while the example runs. Only the probe uses `rclpy`.
+The measurements below come from one release build on macOS arm64.
+Exact trajectory and path lengths may vary.
+
+| First terminal | Second terminal | Observed result |
+| --- | --- | --- |
+| `examples/lyrical/demo.sh panda` | `examples/lyrical/demo.sh probe panda` | MoveIt 2.15.2 returned success and 14 trajectory points from `/plan_kinematic_path`. |
+| `examples/lyrical/demo.sh nav2` | `examples/lyrical/demo.sh probe nav2` | Nav2 1.5.2 loaded 13 components. All 12 managed servers were active. `ComputePathToPose` returned 79 poses in `map`. |
+| `examples/lyrical/demo.sh nav2 use_composition:=false` | `examples/lyrical/demo.sh probe nav2` | All 12 servers were active and the planner returned 79 poses. |
+| `examples/lyrical/demo.sh autoware` | `examples/lyrical/demo.sh probe autoware` | The map was published, Mission Planner reached `UNSET` with stationary odometry and the voxel filter reduced three points to two. |
+
+The probes send planning requests or synthetic test inputs only. They do
+not evaluate physical robot behavior. The supervisor returned 130 after
+SIGINT in all four runs. The overlay runs showed no child crashes. Nav2
+still logged lifecycle and class loader warnings during SIGINT cleanup.
+Without a scan stream or dock database the collision monitor and docking
+server can warn about missing inputs.

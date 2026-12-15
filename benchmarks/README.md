@@ -79,7 +79,9 @@ The root `autoware.launch.xml` exposes 35 direct arguments. With the global
 parameter loader mapped, planning reaches the Python helper in
 `global_params.launch.py` and stops. Many MoveIt examples require
 `MoveItConfigsBuilder`, which the syntax compiler cannot evaluate.
-No Autoware or MoveIt nodes were launched.
+This source inventory did not launch any nodes. Separate
+[runtime checks](../examples/lyrical/README.md) cover a subset of Autoware Core,
+MoveIt Panda and Nav2 with a ROS 2 Lyrical installation.
 
 A separate smoke test used the [frames example](../examples/frames.launch.xml)
 with a local ROS 2 Lyrical installation on macOS. The C++ static transform

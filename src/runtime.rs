@@ -8,6 +8,7 @@ use nix::{
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
+    io::Seek,
     io::{ErrorKind, Read},
     os::unix::{
         net::UnixStream,
@@ -131,6 +132,7 @@ impl Outcome {
 
 struct Running {
     child: Child,
+    _parameters: Option<tempfile::NamedTempFile>,
     group: Pid,
     index: usize,
     attempt: u32,
@@ -139,7 +141,35 @@ struct Running {
 impl Running {
     fn start(p: &Process, index: usize, attempt: u32) -> Result<Self> {
         let mut cmd = Command::new(&p.program);
-        cmd.args(&p.args).stdin(Stdio::null()).process_group(0);
+        cmd.stdin(Stdio::null()).process_group(0);
+        let mut parameters = None;
+        if let Some(yaml) = &p.parameter_yaml {
+            use std::io::Write;
+            let mut file = tempfile::Builder::new()
+                .prefix("launch-next-")
+                .suffix(".yaml")
+                .tempfile()?;
+            file.write_all(yaml.as_bytes())?;
+            let index = p
+                .args
+                .iter()
+                .position(|a| a == "--ros-args")
+                .context("generated parameters require --ros-args")?;
+            cmd.args(&p.args[..=index])
+                .arg("--params-file")
+                .arg(file.path())
+                .args(&p.args[index + 1..]);
+            parameters = Some(file);
+        } else {
+            cmd.args(&p.args);
+        }
+        if let Some(load) = &p.load {
+            // An anonymous file avoids argv length limits and a blocking stdin pipe.
+            let mut input = tempfile::tempfile()?;
+            serde_json::to_writer(&mut input, load)?;
+            input.rewind()?;
+            cmd.stdin(input);
+        }
         if let Some(cwd) = &p.cwd {
             cmd.current_dir(cwd);
         }
@@ -156,6 +186,7 @@ impl Running {
         eprintln!("[launch-next] {} started pid={group}", p.name);
         Ok(Self {
             child,
+            _parameters: parameters,
             group,
             index,
             attempt,
@@ -189,7 +220,18 @@ fn shutdown(children: &mut Vec<Running>, options: &Options, events: &mut Events)
         let start = Instant::now();
         loop {
             children.retain_mut(|item| {
-                !matches!(item.child.try_wait(), Ok(Some(_))) || killpg(item.group, None).is_ok()
+                let Ok(Some(status)) = item.child.try_wait() else {
+                    return true;
+                };
+                if killpg(item.group, None).is_ok() {
+                    return true;
+                }
+                if !status.success()
+                    && !matches!(status.signal(), Some(n) if n == Signal::SIGINT as i32 || n == Signal::SIGTERM as i32)
+                {
+                    eprintln!("[launch-next] pid={} {status} during shutdown", item.group);
+                }
+                false
             });
             if children.is_empty() {
                 return;
@@ -204,7 +246,9 @@ fn shutdown(children: &mut Vec<Running>, options: &Options, events: &mut Events)
         }
     }
     // Drop sends the final SIGKILL and reaps each direct child.
-    children.clear();
+    for item in children.drain(..) {
+        eprintln!("[launch-next] forcing shutdown of group {}", item.group);
+    }
 }
 
 fn schedule(
@@ -216,6 +260,13 @@ fn schedule(
     let mut queue = BinaryHeap::new();
     for (index, step) in plan.steps.iter().enumerate() {
         if let Action::Process(p) = &step.action {
+            if p.load.is_some() {
+                ensure!(
+                    crate::packages::runnable(&p.program),
+                    "missing or non-executable {}. Build launch-next-ros alongside the launcher or set LAUNCH_NEXT_ROS",
+                    p.program.display()
+                );
+            }
             ensure!(!p.program.as_os_str().is_empty(), "empty program");
             ensure!(
                 p.args.iter().all(|arg| !arg.contains('\0')),
@@ -286,7 +337,7 @@ fn schedule(
                 result =
                     Outcome::Failed(status.code().unwrap_or(128 + status.signal().unwrap_or(1)));
             }
-            if spec.shutdown_on_exit {
+            if spec.shutdown_on_exit || (spec.load.is_some() && !status.success()) {
                 return Ok(result);
             }
         }

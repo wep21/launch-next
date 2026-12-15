@@ -1,0 +1,15 @@
+<launch>
+  <arg name="robot" default="demo"/>
+  <group>
+    <push_ros_namespace namespace="$(var robot)"/>
+    <node_container pkg="rclcpp_components" exec="component_container" name="container">
+      <composable_node pkg="tf2_ros" plugin="tf2_ros::StaticTransformBroadcasterNode" name="fixed_sensor">
+        <param name="frame_id" value="base_link"/>
+        <param name="child_frame_id" value="sensor"/>
+        <param name="translation.x" value="0.15"/>
+        <remap from="/tf_static" to="tf_static"/>
+        <extra_arg name="use_intra_process_comms" value="false"/>
+      </composable_node>
+    </node_container>
+  </group>
+</launch>

@@ -1,0 +1,24 @@
+<launch>
+  <arg name="lanelet_map" default="$(find-pkg-share autoware_test_utils)/test_map/lanelet2_map.osm"/>
+  <arg name="projector" default="$(dirname)/map_projector_info.yaml"/>
+  <arg name="vehicle_info" default="$(find-pkg-share autoware_vehicle_info_utils)/config/vehicle_info.param.yaml"/>
+  <group>
+    <push_ros_namespace namespace="map"/>
+    <node pkg="autoware_map_projection_loader" exec="autoware_map_projection_loader_node">
+      <param name="map_projector_info_path" value="$(var projector)"/>
+      <param name="lanelet2_map_path" value="$(var lanelet_map)"/>
+    </node>
+    <node pkg="autoware_map_loader" exec="autoware_lanelet2_map_loader" name="lanelet2_map_loader">
+      <param name="lanelet2_map_path" value="$(var lanelet_map)"/>
+      <param name="allow_unsupported_version" value="true"/>
+      <param name="center_line_resolution" value="5.0"/>
+      <param name="use_waypoints" value="true"/>
+      <remap from="output/lanelet2_map" to="vector_map"/>
+    </node>
+  </group>
+  <group>
+    <set_parameters_from_file filename="$(var vehicle_info)"/>
+    <include file="$(find-pkg-share autoware_mission_planner)/launch/mission_planner.launch.xml"/>
+  </group>
+  <include file="$(find-pkg-share autoware_downsample_filters)/launch/voxel_grid_downsample_filter_node.launch.xml"/>
+</launch>

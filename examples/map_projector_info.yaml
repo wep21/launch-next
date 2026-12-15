@@ -1,0 +1,4 @@
+# Grid of the lanelet2_map.osm fixture in autoware_test_utils.
+projector_type: MGRS
+vertical_datum: WGS84
+mgrs_grid: 54SVE

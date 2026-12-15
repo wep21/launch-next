@@ -126,6 +126,30 @@ The wrapper accepts `panda`, `nav2`, `autoware` or `components`, followed
 by an optional `check`, `plan` or `run` and launch options. Stop each run
 with Ctrl-C before starting another.
 
+## ROS 2 CLI
+
+The Pixi manifest includes the local `ros2launch-next` plugin. If your
+environment predates the plugin, repeat `pixi install --manifest-path examples/lyrical/pixi.toml`.
+After the build above, use a dedicated Bash or Zsh terminal at the repository
+root. Sourcing [setup.sh](setup.sh) selects the example ROS environment,
+loopback settings, release binaries and optional macOS overlay for this
+shell. Close the terminal to leave it.
+
+```sh
+source examples/lyrical/setup.sh
+ros2 launch-next examples/hello.launch.xml robot:=robot1
+ros2 launch-next check --demo nav2
+ros2 launch-next --demo nav2 --grace 5
+# Stop Nav2 with Ctrl-C before running another example.
+ros2 launch-next --demo panda --grace 5
+```
+
+The Nav2 CLI uses the sibling `navigation2/nav2_bringup` if present.
+For another checkout set `NAV2_BRINGUP` to its package directory.
+Explicit `--share` and `--prefix` options take precedence. The same
+options work with the direct executable. The regular `ros2 launch`
+command continues to use the upstream ROS launch implementation.
+
 ## Results and independent verification
 
 In a second terminal with the same domain and prefix, run the matching

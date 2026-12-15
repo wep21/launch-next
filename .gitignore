@@ -1,3 +1,6 @@
 /target/
 /examples/lyrical/.pixi/
 /examples/lyrical/pixi.lock
+/ros2cli_plugin/build/
+/ros2cli_plugin/*.egg-info/
+/ros2cli_plugin/__pycache__/

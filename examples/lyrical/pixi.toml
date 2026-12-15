@@ -18,6 +18,8 @@ ros-lyrical-tf2-ros = "*"
 ros-lyrical-rclcpp-components = "*"
 ros-lyrical-rmw-cyclonedds-cpp = "*"
 ros-lyrical-rclpy = "*"
+ros-lyrical-ros2cli = "*"
+setuptools = ">=64"
 ros-lyrical-autoware-mission-planner = "*"
 ros-lyrical-autoware-downsample-filters = "*"
 ros-lyrical-autoware-map-loader = "*"
@@ -32,3 +34,9 @@ cmake = "*"
 ros2-rclcpp = { version = "==32.0.3", build = "*_30" }
 ros2-class-loader = { version = "==2.9.4", build = "*_30" }
 ros2-moveit-core = { version = "==2.15.2", build = "*_30" }
+
+[pypi-options]
+no-build-isolation = ["ros2launch-next"]
+
+[pypi-dependencies]
+ros2launch-next = { path = "../../ros2cli_plugin" }

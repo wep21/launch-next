@@ -106,6 +106,16 @@ fn cli() -> Result<ExitCode> {
             inputs.is_empty() && mode != Mode::Args,
             "use run, check or plan with --demo and no file"
         );
+        if name == "nav2"
+            && !launcher.packages.prefixes.contains_key("nav2_bringup")
+            && let Some(dir) = env::var_os("NAV2_BRINGUP").filter(|dir| !dir.is_empty())
+        {
+            launcher
+                .packages
+                .shares
+                .entry("nav2_bringup".into())
+                .or_insert_with(|| dir.into());
+        }
         launcher.demo(&name)?
     } else {
         let file = match inputs.as_slice() {

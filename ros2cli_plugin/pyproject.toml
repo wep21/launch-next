@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ros2launch-next"
+version = "0.1.0"
+description = "ROS 2 CLI command for the native launch-next executable"
+requires-python = ">=3.9"
+
+[project.entry-points."ros2cli.command"]
+launch-next = "ros2launch_next:LaunchNextCommand"
+
+[tool.setuptools]
+py-modules = ["ros2launch_next"]

@@ -51,6 +51,35 @@ Both a file path and a package plus a unique filename are accepted.
 "$bin" plan --prefix tf2_ros=/path/to/install examples/frames.launch.xml
 ```
 
+## Start through the ROS 2 CLI
+
+The optional [ros2cli command](ros2cli_plugin) registers `ros2 launch-next`.
+The standard `ros2 launch` command stays available. The Python entry point
+replaces its own process with the Rust executable. It forwards arguments
+without a shell, so the supervisor receives signals and sets the exit code.
+Direct invocations of `launch-next` avoid the Python CLI startup cost.
+
+With an existing ROS 2 environment sourced, build the native executable
+above and install the adapter into a directory local to this checkout.
+Use the same shell for the following commands.
+
+```sh
+uv pip install --no-deps --target "$PWD/target/ros2cli" ./ros2cli_plugin
+export PYTHONPATH="$PWD/target/ros2cli${PYTHONPATH:+:$PYTHONPATH}"
+export PATH="$PWD/target/release:$PATH"
+ros2 launch-next --help
+ros2 launch-next examples/hello.launch.xml 'robot:=unit 1'
+ros2 launch-next --share demo="$PWD/examples" demo hello.launch.xml
+ros2 launch-next plan examples/frames.launch.xml robot:=cart
+ros2 launch-next --show-args examples/hello.launch.xml
+```
+
+An installed launch file can be started with
+`ros2 launch-next PACKAGE FILENAME NAME:=VALUE`. Set `LAUNCH_NEXT_BIN` to
+select a specific executable instead of searching PATH. The
+[Lyrical Pixi example](examples/lyrical/README.md#ros-2-cli) installs the
+plugin automatically and includes the ROS dependencies for the demos.
+
 ## ROS components, MoveIt, Nav2 and Autoware
 
 The optional Rust executable `launch-next-ros` sends
@@ -200,6 +229,9 @@ cargo clippy --locked --all-targets -- -D warnings
 # With ROS 2 headers, libraries and libclang
 cargo test --locked -p launch-next-ros
 cargo clippy --workspace --locked --all-targets -- -D warnings
+
+# With ros2 on PATH and the ros2cli plugin installed
+cargo test --locked --test ros2cli -- --ignored
 ```
 
 See [measurements and coverage](benchmarks/README.md) for the startup

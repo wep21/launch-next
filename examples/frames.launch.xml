@@ -1,0 +1,11 @@
+<launch>
+  <arg name="robot" default="demo"/>
+  <group>
+    <push-ros-namespace namespace="$(var robot)"/>
+    <node pkg="tf2_ros" exec="static_transform_publisher" name="sensor_frame"
+          args="--x 0.15 --frame-id base_link --child-frame-id sensor" output="screen">
+      <remap from="/tf_static" to="tf_static"/>
+      <param name="use_sim_time" value="false"/>
+    </node>
+  </group>
+</launch>

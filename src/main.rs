@@ -1,0 +1,134 @@
+use anyhow::{Context, Result, bail, ensure};
+use launch_next::{Launcher, Options, arguments, run};
+use std::{env, io, path::PathBuf, process::ExitCode, time::Duration};
+
+const HELP: &str = "\
+launch-next [run|plan|check|args] [OPTIONS] FILE [NAME:=VALUE ...]
+launch-next [run|plan|check|args] [OPTIONS] PACKAGE FILENAME [NAME:=VALUE ...]
+
+  run                   Start and supervise the launch (default)
+  plan, --dry-run       Print the resolved plan as JSON without launching
+  check                 Validate the active graph without launching
+  args, --show-args     Print direct declarations as JSON without expanding
+  --prefix PKG=DIR      Installed prefix containing lib/PKG and share/PKG
+  --share PKG=DIR       Source or installed package share directory
+  --timeout SECONDS     Shut down after the specified run time
+  --grace SECONDS       Wait per shutdown stage (default 2)
+  -h, --help            Show this help
+  -V, --version         Print the version";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Run,
+    Plan,
+    Check,
+    Args,
+}
+
+fn seconds(value: &str) -> Result<Duration> {
+    Duration::try_from_secs_f64(value.parse()?).context("expected finite nonnegative seconds")
+}
+
+fn cli() -> Result<ExitCode> {
+    let mut launcher = Launcher::default();
+    let mut options = Options::default();
+    let mut mode = None;
+    let mut inputs = Vec::new();
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let option = match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            "-V" | "--version" => {
+                println!("launch-next {}", env!("CARGO_PKG_VERSION"));
+                return Ok(ExitCode::SUCCESS);
+            }
+            "--share" | "--prefix" => {
+                let value = args.next().context("missing PKG=DIR")?;
+                let (pkg, dir) = value.split_once('=').context("expected PKG=DIR")?;
+                ensure!(!pkg.is_empty() && !dir.is_empty(), "expected PKG=DIR");
+                let path = PathBuf::from(dir)
+                    .canonicalize()
+                    .with_context(|| format!("opening '{dir}'"))?;
+                ensure!(path.is_dir(), "not a directory: {dir}");
+                let map = if arg == "--share" {
+                    &mut launcher.packages.shares
+                } else {
+                    &mut launcher.packages.prefixes
+                };
+                map.insert(pkg.into(), path);
+                continue;
+            }
+            "--timeout" | "--grace" => {
+                let time = seconds(&args.next().context("missing time in seconds")?)?;
+                if arg == "--timeout" {
+                    options.timeout = Some(time);
+                } else {
+                    options.grace = time;
+                }
+                continue;
+            }
+            "--dry-run" => Mode::Plan,
+            "--show-args" => Mode::Args,
+            "run" if inputs.is_empty() && mode.is_none() => Mode::Run,
+            "plan" if inputs.is_empty() && mode.is_none() => Mode::Plan,
+            "args" if inputs.is_empty() && mode.is_none() => Mode::Args,
+            "check" if inputs.is_empty() && mode.is_none() => Mode::Check,
+            _ if arg.starts_with('-') => bail!("unknown option '{arg}'"),
+            _ => {
+                if let Some((name, value)) = arg.split_once(":=") {
+                    ensure!(!name.is_empty(), "empty argument name");
+                    launcher.arguments.insert(name.into(), value.into());
+                } else {
+                    inputs.push(arg);
+                }
+                continue;
+            }
+        };
+        ensure!(
+            mode.replace(option).is_none(),
+            "choose only one launch mode"
+        );
+    }
+    let file = match inputs.as_slice() {
+        [file] => PathBuf::from(file),
+        [pkg, filename] => launcher.packages.launch_file(pkg, filename)?,
+        _ => bail!("{HELP}"),
+    };
+    let mode = mode.unwrap_or(Mode::Run);
+    if mode == Mode::Args {
+        serde_json::to_writer_pretty(io::stdout().lock(), &arguments(&file)?)?;
+        println!();
+        return Ok(ExitCode::SUCCESS);
+    }
+    let plan = launcher.plan(file)?;
+    match mode {
+        Mode::Plan => {
+            serde_json::to_writer_pretty(io::stdout().lock(), &plan)?;
+            println!();
+        }
+        Mode::Check => println!(
+            "{} files, {} scheduled actions",
+            plan.files.len(),
+            plan.steps.len()
+        ),
+        Mode::Run => {
+            options.catch_signals = true;
+            return Ok(ExitCode::from(run(&plan, &options)?.code()));
+        }
+        Mode::Args => unreachable!(),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    match cli() {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("launch-next: {err:#}");
+            ExitCode::from(2)
+        }
+    }
+}

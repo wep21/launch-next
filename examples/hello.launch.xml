@@ -1,0 +1,15 @@
+<launch>
+  <arg name="robot" default="rover" description="Label passed to both processes"/>
+  <bool_arg name="verbose" default="true"/>
+  <group>
+    <set_env name="ROBOT" value="$(var robot)"/>
+    <include file="$(dirname)/greeting.launch.yaml">
+      <arg name="label" value="$(env ROBOT)"/>
+    </include>
+    <executable cmd="sleep 10" name="worker" output="screen"/>
+  </group>
+  <timer period="0.1">
+    <log_info if="$(var verbose)" message="Stopping $(var robot)"/>
+    <shutdown reason="demo complete"/>
+  </timer>
+</launch>

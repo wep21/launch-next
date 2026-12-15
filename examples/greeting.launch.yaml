@@ -1,0 +1,8 @@
+launch:
+  - arg:
+      name: label
+      default: world
+  - executable:
+      name: greeting
+      cmd: 'printf "Hello, %s!\\n" $(var label)'
+      output: screen
